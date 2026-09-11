@@ -1,4 +1,3 @@
-# need to add more ladders according to original DK
 import os
 import random
 import pygame

@@ -502,20 +502,9 @@ while running:
 
     state = get_state(mario, all_barrels, ladders,screen, CELL_SIZE, GRID_SIZE, ENV_GRID)
 
-    pdx, pdy = get_princess_features(
-        mario,
-        princess_rect,
-        W_WIDTH,
-        W_HEIGHT
-    )
+    pdx, pdy = get_princess_features(mario, princess_rect, W_WIDTH, W_HEIGHT)
 
-    state.extend([
-        int(mario.is_climbing),
-        int(canMarioClimb(ladders,mario.rect)),
-        pdx,
-        pdy,
-        mario.direction
-    ])
+    state.extend([int(mario.is_climbing), int(canMarioClimb(ladders,mario.rect)), pdx, pdy, mario.direction])
 
     # deciding action: model or user
     if AUTOPLAY:
