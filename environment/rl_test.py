@@ -7,6 +7,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import csv
 import torch
 import torch.nn as nn
+import math
 pygame.init()
 from model.actor_critic import ActorCritic
 
@@ -418,19 +419,113 @@ def get_action():
 
     return 6          # stand still
 
-def get_reward(previous_score, current_score, previous_lives, current_lives, game_over):
-    reward = 0
+# Reward constants
+TIME_PENALTY = -0.01
 
-    if current_score > previous_score:
-        reward += current_score - previous_score
+GOAL_PROGRESS_SCALE = 10.0
+BRIDGE_PROGRESS_REWARD = 50.0
+BARREL_CLEAR_REWARD = 100.0
 
-    if current_lives < previous_lives:
-        reward -= 100
+WIN_REWARD = 1000.0
+
+LIFE_LOSS_PENALTY = -250.0
+TERMINAL_DEATH_PENALTY = -750.0
+
+
+def get_bridge_level(mrect):
+    #Return the index of the bridge Mario is currently standing on.
+    #0 = lowest bridge
+    #6 = highest bridge
+    #-1 = not on bridge
+    for level, bridge in enumerate(bridges):
+        horizontally_on_bridge = (bridge.left <= mrect.centerx <= bridge.right)
+        vertically_on_bridge = (abs(mrect.bottom - bridge.top) <= GROUND_TOLERANCE)
+
+        if horizontally_on_bridge and vertically_on_bridge:
+            return level
+
+    return -1
+
+
+def get_goal_distance(mario, princess_rect):
+    
+    dx = mario.rect.centerx - princess_rect.centerx
+    dy = mario.rect.centery - princess_rect.centery
+
+    distance = math.hypot(dx, dy)  # shortest distance bw mario and princess
+    screen_diagonal = math.hypot(W_WIDTH, W_HEIGHT) # screen diagonal length
+
+    return distance / screen_diagonal #normalized value
+
+
+def get_reward(previous_score, current_score, previous_lives, current_lives, game_over, previous_goal_distance,
+                current_goal_distance, previous_bridge_level, current_bridge_level, highest_bridge_level):
+
+    reward = 0.0
+
+    # Time penalty
+    time_reward = TIME_PENALTY
+    reward += time_reward
+
+    # Progress toward princess
+    distance_change = previous_goal_distance - current_goal_distance
+    goal_progress_reward = (distance_change * GOAL_PROGRESS_SCALE)
+
+    reward += goal_progress_reward
+
+    # Reaching a new higher bridge
+    bridge_progress_reward = 0.0
+    updated_highest_bridge = highest_bridge_level
+
+    if current_bridge_level > highest_bridge_level:
+        levels_gained = current_bridge_level - highest_bridge_level
+
+        bridge_progress_reward = (levels_gained * BRIDGE_PROGRESS_REWARD)
+
+        reward += bridge_progress_reward
+        updated_highest_bridge = current_bridge_level
+
+    # Successful barrel jumps
+    score_delta = max(0, current_score - previous_score)
+
+    barrel_score = score_delta % 1000
+    barrel_clears = barrel_score // 100
+
+    barrel_reward = (barrel_clears * BARREL_CLEAR_REWARD)
+    reward += barrel_reward
+
+    # Beating the game (reaching princess)
+    win_reward = 0.0
 
     if game_over == 1:
-        reward += 1000
+        win_reward = WIN_REWARD
+        reward += win_reward
 
-    return reward
+    # Losing a life
+    life_loss_reward = 0.0
+
+    if current_lives < previous_lives:
+        life_loss_reward = LIFE_LOSS_PENALTY
+        reward += life_loss_reward
+
+    # Terminal death
+    terminal_death_reward = 0.0
+
+    if game_over == -2:
+        terminal_death_reward = TERMINAL_DEATH_PENALTY
+        reward += terminal_death_reward
+
+    reward_components = {
+        "time": time_reward,
+        "goal_progress": goal_progress_reward,
+        "bridge_progress": bridge_progress_reward,
+        "barrel_clear": barrel_reward,
+        "win": win_reward,
+        "life_loss": life_loss_reward,
+        "terminal_death": terminal_death_reward,
+    }
+
+    return (reward, updated_highest_bridge, reward_components)
 
 # donkeykong
 dk = pygame.transform.scale(pygame.image.load(sprites[11]), (60, 80))
@@ -450,6 +545,7 @@ dk_throwing = False
 mario = Mario(*MARIO_INITIAL)
 
 all_barrels = pygame.sprite.Group()
+highest_bridge_level = get_bridge_level(mario.rect)
 
 SPAWN_BARREL_EVENT = pygame.USEREVENT + 1
 pygame.time.set_timer(SPAWN_BARREL_EVENT, random.randint(2000, 5000)) 
@@ -525,41 +621,28 @@ while running:
 
     state = get_state(mario, all_barrels, ladders,screen, CELL_SIZE, GRID_SIZE, ENV_GRID)
 
-    pdx, pdy = get_princess_features(
-        mario,
-        princess_rect,
-        W_WIDTH,
-        W_HEIGHT
-    )
+    pdx, pdy = get_princess_features(mario, princess_rect, W_WIDTH,W_HEIGHT)
 
-    state.extend([
-        int(mario.is_climbing),
-        int(canMarioClimb(ladders,mario.rect)),
-        pdx,
-        pdy,
-        mario.direction
-    ])
+    state.extend([int(mario.is_climbing), int(canMarioClimb(ladders,mario.rect)), pdx, pdy, mario.direction])
 
     current_state = state.copy()
     previous_score = SCORE
     previous_lives = LIVES
+
+    previous_goal_distance = get_goal_distance(mario, princess_rect)
+
+    previous_bridge_level = get_bridge_level(mario.rect)
 
 
     # deciding action: model or user
     if AUTOPLAY:
         on_ladder_ranged = canMarioClimb(ladders, mario.rect)
         on_bridge = isOnBridge(bridges, mario.rect)
-
         if autoplay_frame_count % HOLD_FRAMES == 0:
-                state_t = torch.tensor(
-                    state, dtype=torch.float32, device=device
-                ).unsqueeze(0)
-
+                state_t = torch.tensor(state, dtype=torch.float32, device=device).unsqueeze(0)
                 logits, state_value = policy(state_t)
 
-                logits = invalid_actions(
-                    logits, on_ladder_ranged, on_bridge
-                )
+                logits = invalid_actions(logits, on_ladder_ranged, on_bridge)
 
                 probabilities = torch.softmax(logits, dim=-1)
                 distribution = torch.distributions.Categorical(probabilities)
@@ -576,10 +659,7 @@ while running:
 
 
     if GAME_OVER in (0, -1):
-            GAME_OVER, SCORE = mario.update(
-                GAME_OVER, SCORE, all_barrels,
-                action_override=action if AUTOPLAY else None,
-            )
+            GAME_OVER, SCORE = mario.update(GAME_OVER, SCORE, all_barrels,action_override=action if AUTOPLAY else None)
             if GAME_OVER == 0:
                 all_barrels.update()
             all_barrels.draw(screen)
@@ -605,15 +685,7 @@ while running:
 
 
     # Calculate the state after taking the action
-    next_state = get_state(
-        mario,
-        all_barrels,
-        ladders,
-        screen,
-        CELL_SIZE,
-        GRID_SIZE,
-        ENV_GRID
-    )
+    next_state = get_state(mario, all_barrels, ladders, screen, CELL_SIZE, GRID_SIZE, ENV_GRID)
 
     pdx, pdy = get_princess_features(
         mario,
@@ -630,20 +702,11 @@ while running:
         mario.direction
     ])
 
+    current_goal_distance = get_goal_distance(mario, princess_rect)
+    current_bridge_level = get_bridge_level(mario.rect)
 
-    reward = 0
-
-    if SCORE > previous_score:
-        reward += SCORE - previous_score
-
-    if LIVES < previous_lives:
-        reward -= 100
-
-    if GAME_OVER == 1:
-        reward += 1000
-
-    if GAME_OVER == -2:
-        reward -= 1000
+    reward, highest_bridge_level, reward_components = get_reward(previous_score, SCORE, previous_lives, LIVES, GAME_OVER,
+            previous_goal_distance, current_goal_distance, previous_bridge_level, current_bridge_level, highest_bridge_level)
 
     episode_reward += reward
 
@@ -663,17 +726,9 @@ while running:
         episode_logged = True
     gamma = 0.99
 
-    current_state_t = torch.tensor(
-        current_state,
-        dtype=torch.float32,
-        device=device
-    ).unsqueeze(0)
+    current_state_t = torch.tensor(current_state, dtype=torch.float32, device=device).unsqueeze(0)
 
-    next_state_t = torch.tensor(
-        next_state,
-        dtype=torch.float32,
-        device=device
-    ).unsqueeze(0)
+    next_state_t = torch.tensor(next_state, dtype=torch.float32, device=device).unsqueeze(0)
 
     _, current_value = policy(current_state_t)
 
