@@ -10,3 +10,10 @@ The Behaviour Cloning agent and training dataset are available on Hugging Face:
 
 The dataset contains state-action demonstrations collected from gameplay
 and is used to train the Behaviour Cloning policy.
+
+## TO DO:
+- [ ] Fix Critic System
+- [ ] Fix TD based feedback loop
+- [ ] Actor weight updation
+- [ ] policy modification
+- [ ] remove dead code

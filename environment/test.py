@@ -20,7 +20,7 @@ GRID_SIZE = 7
 CELL_SIZE = 40
 ENV_GRID = 20
 
-MAX_EPISODES = 10
+MAX_EPISODES = 100
 episode_num = 0
 
 def new_csv_writer(ep):
@@ -246,6 +246,7 @@ class Mario:
                 dy = 0
             if self.rect.left < 0:
                 self.rect.left = 0
+                GAME_OVER = -1
                 dx = 0
             if self.rect.right > W_WIDTH:
                 self.rect.right = W_WIDTH
@@ -472,37 +473,11 @@ while running:
                     pygame.time.set_timer(SPAWN_BARREL_EVENT, random.randint(2000, 5000))
                     GAME_OVER = 0
 
-            next_state = get_state(
-                                mario,
-                                all_barrels,
-                                ladders,
-                                screen,
-                                CELL_SIZE,
-                                GRID_SIZE,
-                                ENV_GRID,
-                            )
-            next_pdx, next_pdy = get_princess_features(
-            mario,
-            princess_rect,
-            W_WIDTH,
-            W_HEIGHT
-                            )
+            next_state = get_state(mario,all_barrels,ladders,screen,CELL_SIZE,GRID_SIZE,ENV_GRID,)
+            next_pdx, next_pdy = get_princess_features(mario,princess_rect,W_WIDTH,W_HEIGHT)
+            next_state.extend([int(mario.is_climbing),int(canMarioClimb(ladders, mario.rect)),next_pdx,next_pdy,mario.direction])
 
-            next_state.extend([
-                int(mario.is_climbing),
-                int(canMarioClimb(ladders, mario.rect)),
-                next_pdx,
-                next_pdy,
-                mario.direction
-            ])
-
-            reward = get_reward(
-                                    previous_score,
-                                    SCORE,
-                                    previous_lives,
-                                    LIVES,
-                                    GAME_OVER,
-                                )   
+            reward = get_reward(previous_score,SCORE,previous_lives,LIVES,GAME_OVER,)   
 
             frame_count+=1
             if frame_count % FRAME_SKIP == 0:
